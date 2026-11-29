@@ -121,3 +121,4 @@ pytest -v
 * `docs/entrega-final/01-integracoes-ia-prompts.md` — Arquitetura das integrações de IA, contratos de entrada/saída e regras de inferência.
 * `docs/entrega-final/02-prompts-falhas-validacao.md` — Análise de falhas, limitações com vídeos sintéticos, integração Google Drive e validação.
 * `docs/entrega-final/03-roteiro-pitch-e-custos.md` — Roteiro de apresentação técnica, métricas de desempenho e estimativa de custos.
+* `docs/entrega-final/04-repositorio-prompts-rastreabilidade.md` — Repositório estruturado de prompts, rastreabilidade código-artefato e validação iterativa.
