@@ -1,43 +1,38 @@
-# React + TypeScript + Vite
+# Venue Intelligence UI — Evento.ai (Frontend)
 
-## Vídeos do Google Drive
+Interface web interativa da plataforma **Evento.ai**, responsável pela visualização espacial em tempo real, monitoramento de filas, mapas de calor, indicadores de densidade, reprodução de vídeos do Google Drive e execução de inferência óptica no navegador (*edge/browser*).
 
-Para desenvolvimento local, crie `frontend/.env.local` com:
+---
 
-```env
-VITE_API_BASE_URL=http://localhost:8000
-VITE_API_TOKEN=dev-raiz-token-2026
-```
+## Stack Tecnológica e Arquitetura
 
-Inicie o backend na raiz do projeto com `uvicorn --env-file .env app.main:app --reload --port 8000` e o frontend com `npm run dev` dentro de `frontend`. A pasta do Drive precisa permitir leitura para qualquer pessoa com o link. Depois, abra a aba **Vídeos do Drive** no painel.
+* **Core:** React 19 + TypeScript + Vite 6
+* **Estilização e Animações:** Tailwind CSS v4 (`@tailwindcss/vite`), `lucide-react` e `motion`
+* **Visualização Espacial / 3D:** Three.js (`three`)
+* **Inferência Local no Navegador (WASM):** ONNX Runtime Web (`onnxruntime-web`) com modelos hospedados em `public/models`
+* **Comunicação HTTP & Testes:** Axios e Vitest
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+### Particularidade Técnica (WebAssembly / ONNX)
+O projeto utiliza o script automatizado `scripts/copy-ort-wasm.mjs` (executado via hooks `postinstall`, `dev` e `prebuild` no `package.json`) para copiar os binários `.wasm` do `onnxruntime-web` para a pasta pública, permitindo executar modelos de detecção diretamente no navegador.
 
-Currently, two official plugins are available:
+---
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Estrutura de Diretórios (`frontend/`)
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+```text
+frontend/
+├── docs/              # Documentação técnica específica da interface
+├── public/
+│   └── models/        # Modelos ONNX utilizados na inferência local (client-side)
+├── scripts/
+│   └── copy-ort-wasm.mjs  # Script de preparação dos binários WebAssembly
+├── src/
+│   ├── assets/        # Recursos estáticos e imagens
+│   ├── components/    # Componentes de interface e visualização
+│   ├── context/       # Gerenciamento de estado global (Context API)
+│   ├── hooks/         # Hooks customizados (telemetria, vídeos, estado)
+│   ├── services/      # Clientes HTTP (integração com Backend FastAPI)
+│   ├── types/         # Tipagens TypeScript dos contratos da API
+│   └── utils/         # Funções auxiliares
+├── .env.example       # Modelo de variáveis de ambiente
+└── package.json       # Dependências e scripts de execução
