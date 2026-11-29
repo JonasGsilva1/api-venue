@@ -1,19 +1,24 @@
 services:
   # ---------------------------------------------------------------------------
-  # VENUE INTELLIGENCE CORE & FRONT-END (MESMA URL NO RENDER)
-  # - Front-End Web: https://<sua-url>.onrender.com/
+  # VENUE INTELLIGENCE CORE — BACK-END API (FASTAPI)
   # - Documentação Swagger UI: https://<sua-url>.onrender.com/docs
   # - API Gateway: https://<sua-url>.onrender.com/api/v1/...
   # ---------------------------------------------------------------------------
   - type: web
-    name: venue-intelligence
+    name: venue-intelligence-api
     runtime: python
     plan: free
-    buildCommand: cd frontend && npm install && npm run build && cd .. && pip install -r requirements.txt
+    buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
+        sync: false
+      - key: AI_ENGINE_URL
+        sync: false
+      - key: AI_ENGINE_SECRET
+        sync: false
+      - key: GOOGLE_DRIVE_APPS_SCRIPT_URL
         sync: false
       - key: PYTHONUNBUFFERED
         value: "1"

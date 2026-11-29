@@ -1,28 +1,21 @@
 """
-Venue Intelligence Core / RaizEvento — aplicação ÚNICA FastAPI (porta 8000).
+Venue Intelligence Core / RaizEvento — Back-End API FastAPI (porta 8000).
 
-API Gateway + autenticação JWT/RBAC + resiliência + motor de IA + WebSocket/SSE no mesmo processo,
-compartilhando um só estado em memória (`app/repositories/memory_db.py`) — sem split-brain.
+API Gateway + autenticação JWT/RBAC + resiliência + persistência PostgreSQL (Supabase) + WebSocket/SSE,
+desacoplada do Front-End e do Mecanismo de IA.
 
 Executar:  uvicorn app.main:app --reload --port 8000   →   http://localhost:8000/docs
 """
 from __future__ import annotations
 
 import logging
-import mimetypes
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any, Dict
 
-mimetypes.add_type("application/javascript", ".mjs")
-mimetypes.add_type("application/wasm", ".wasm")
-mimetypes.add_type("application/octet-stream", ".onnx")
-
-from fastapi import Depends, FastAPI, Response, status
+from fastapi import Depends, FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import FileResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import RedirectResponse
 
 from app.config import mascarar_database_url, settings
 from app.contracts import DatabaseHealthContract, HealthResponseContract
@@ -116,20 +109,8 @@ for modulo in (auth, telemetry, predicoes, ops, venue, stream, videos):
     app.include_router(modulo.router)
 
 
-# ── Servir o Front-End Unificado (se frontend/dist existir) ───────────────────
-_PASTA_FRONTEND = Path("frontend/dist")
-if not _PASTA_FRONTEND.is_dir() and Path("dist").is_dir():
-    _PASTA_FRONTEND = Path("dist")
-
-if (_PASTA_FRONTEND / "assets").is_dir():
-    app.mount("/assets", StaticFiles(directory=str(_PASTA_FRONTEND / "assets")), name="assets")
-
-
 @app.get("/", include_in_schema=False)
-async def raiz() -> Response:
-    index_html = _PASTA_FRONTEND / "index.html"
-    if index_html.is_file():
-        return FileResponse(index_html)
+async def raiz() -> RedirectResponse:
     return RedirectResponse(url="/docs")
 
 
@@ -192,18 +173,6 @@ async def health_db() -> DatabaseHealthContract:
         zonas_carregadas=zonas,
         detalhe=detalhe,
     )
-
-
-@app.get("/{caminho_completo:path}", include_in_schema=False)
-async def fallback_spa(caminho_completo: str) -> Response:
-    """Serve arquivos estáticos ou fallback do SPA para rotas não mapeadas pela API."""
-    arquivo = _PASTA_FRONTEND / caminho_completo
-    if caminho_completo and arquivo.is_file():
-        return FileResponse(arquivo)
-    index_html = _PASTA_FRONTEND / "index.html"
-    if index_html.is_file():
-        return FileResponse(index_html)
-    return RedirectResponse(url="/docs")
 
 
 def _openapi_customizado() -> Dict[str, Any]:
