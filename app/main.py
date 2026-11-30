@@ -30,7 +30,9 @@ logger = logging.getLogger(__name__)
 VERSAO = "2.0.0"
 
 DESCRICAO = f"""
-API do painel **Venue Intelligence / RaizEvento** para acompanhar filas, lotação por câmeras e atrações do evento em tempo real.
+Back-End **API Gateway** do painel **Venue Intelligence / RaizEvento**, responsável por autenticação JWT/RBAC, persistência no **PostgreSQL (Supabase)**, tempo real (WebSocket/SSE) e resiliência HTTP.
+
+As rotas de telemetria, visão computacional (YOLO) e predição de filas delegam o processamento para o microserviço separado de **Mecanismo de IA** (`AI_ENGINE_URL` com cabeçalho `X-AI-Secret`) e gravam os resultados no Supabase.
 
 ### Como testar aqui no Swagger
 1. Clique em **Authorize** (botão verde com cadeado no canto direito).
@@ -39,15 +41,15 @@ API do painel **Venue Intelligence / RaizEvento** para acompanhar filas, lotaç�
 ### Onde cada grupo aparece no site
 | Grupo no Swagger | Onde aparece no site |
 |---|---|
-| **Login** | Tela de login e token de acesso |
-| **Mapa & Arena · Telemetria das Câmeras** | Aba **Mapa & Arena** → painel **Telemetria das Câmeras** e janela **Analisar vídeo** |
+| **Login** | Tela de login e emissão de token JWT/RBAC |
+| **Mapa & Arena · Telemetria das Câmeras** | Aba **Mapa & Arena** → painel **Telemetria das Câmeras** e janela **Analisar vídeo** (envia leituras à IA e persiste no Supabase) |
 | **Despacho Ops** | Botão **Despacho Ops** no topo e **Acionar Despacho Ops** na janela de vídeo |
-| **Predições de Gargalos (IA)** | Aba **Predições de Gargalos (IA)** |
+| **Predições de Gargalos (IA)** | Aba **Predições de Gargalos (IA)** (consulta alertas e delega projeções 5/10/15 min ao microserviço de IA) |
 | **Instagramáveis** | Aba **Instagramáveis** e botão **+ Atração** no topo |
 | **Síntese Acumulada** | Aba **Síntese Acumulada** e botão **Simular Pico** |
-| **Vídeos do Drive** | Aba **Vídeos do Drive** no topo do site |
-| **Tempo Real** | Canal de atualizações ao vivo (para uso futuro no site) |
-| **Sistema** | Indicador **Conexão com a API** no topo do site e checagem do servidor |
+| **Vídeos em Nuvem** | Aba **Vídeos em Nuvem** no topo do site |
+| **Tempo Real** | Canal de atualizações ao vivo conectado ao cabeçalho do site |
+| **Sistema** | Indicador **Conexão com a API**, `/health` e `/health/db` (status do Supabase) |
 
 ### Códigos de resposta da análise de vídeo (`Analisar vídeo`)
 | Código | O que significa |
@@ -60,15 +62,15 @@ API do painel **Venue Intelligence / RaizEvento** para acompanhar filas, lotaç�
 """
 
 TAGS = [
-    {"name": "Login", "description": "Entrar no sistema e gerar token de acesso para testes."},
-    {"name": "Mapa & Arena · Telemetria das Câmeras", "description": "Aba Mapa & Arena: lista das 7 câmeras, status das zonas e envio de pessoas detectadas no vídeo."},
-    {"name": "Despacho Ops", "description": "Botões Despacho Ops e Acionar Despacho Ops: envia equipe para aliviar filas críticas."},
-    {"name": "Predições de Gargalos (IA)", "description": "Aba Predições de Gargalos (IA): previsão de filas e teste de cálculo de espera."},
+    {"name": "Login", "description": "Entrar no sistema e gerar token JWT de acesso por papel (visualizador, operador ou admin)."},
+    {"name": "Mapa & Arena · Telemetria das Câmeras", "description": "Aba Mapa & Arena: lista das 7 câmeras, status das zonas, persistência no Supabase e envio de detecções ao microserviço de IA."},
+    {"name": "Despacho Ops", "description": "Botões Despacho Ops e Acionar Despacho Ops: registra equipe enviada para aliviar filas críticas."},
+    {"name": "Predições de Gargalos (IA)", "description": "Aba Predições de Gargalos (IA): delega cálculos de projeção (5/10/15 min) e inferência de espera ao microserviço separado de IA."},
     {"name": "Instagramáveis", "description": "Aba Instagramáveis e botão + Atração: fotos, luzes, pausa e cadastro de atrações."},
     {"name": "Síntese Acumulada", "description": "Aba Síntese Acumulada: resumo do evento, simular pico, mapa de calor e taxa de abandono."},
-    {"name": "Vídeos do Drive", "description": "Aba Vídeos do Drive: lista e reproduz os vídeos hospedados na pasta do Google Drive."},
-    {"name": "Tempo Real", "description": "Canal ao vivo conectado ao cabeçalho do site para atualizar leituras e alertas automaticamente."},
-    {"name": "Sistema", "description": "Conexão com a API no cabeçalho do site e checagem se o servidor está no ar."},
+    {"name": "Vídeos em Nuvem", "description": "Aba Vídeos em Nuvem: lista e reproduz os vídeos armazenados na pasta configurada em nuvem."},
+    {"name": "Tempo Real", "description": "Canal ao vivo (WebSocket/SSE) conectado ao cabeçalho do site para atualizar leituras e alertas automaticamente."},
+    {"name": "Sistema", "description": "Conexão com a API (/health), saúde do banco PostgreSQL/Supabase (/health/db) e checagem do servidor no Render."},
 ]
 
 @asynccontextmanager
@@ -87,7 +89,7 @@ app = FastAPI(
     version=VERSAO,
     description=DESCRICAO,
     docs_url="/docs",
-    redoc_url="/redoc",
+    redoc_url=None,
     openapi_url="/openapi.json",
     openapi_tags=TAGS,
     lifespan=lifespan,

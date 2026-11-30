@@ -17,7 +17,7 @@ from app.services.google_drive import GoogleDriveError, abrir_video_drive, lista
 
 router = APIRouter(
     prefix="/api/v1/videos",
-    tags=["Vídeos do Drive"],
+    tags=["Vídeos em Nuvem"],
     responses=RESPOSTAS_PADRAO,
 )
 
@@ -52,12 +52,12 @@ class VideosDriveResponseContract(BaseModel):
     "",
     response_model=VideosDriveResponseContract,
     status_code=status.HTTP_200_OK,
-    summary="Lista vídeos da pasta configurada no Google Drive",
+    summary="Lista vídeos em nuvem",
     description=(
-        "Lista todos os arquivos de vídeo da pasta do Google Drive configurada no servidor "
+        "Lista todos os arquivos de vídeo da pasta configurada em nuvem no servidor "
         "(`GOOGLE_DRIVE_APPS_SCRIPT_URL`, ou `GOOGLE_DRIVE_API_KEY` + `GOOGLE_DRIVE_FOLDER_ID`). "
         "A pasta precisa estar compartilhada para leitura de qualquer pessoa com o link.\n\n"
-        "**Onde aparece no site:** aba **Vídeos do Drive** (botão **Atualizar lista**)."
+        "**Onde aparece no site:** aba **Vídeos em Nuvem** (botão **Atualizar lista**)."
     ),
     dependencies=[Depends(sem_query_params)],
 )
@@ -87,11 +87,11 @@ async def listar_videos(usuario: UsuarioAutenticado = Depends(exigir_leitura)) -
 
 @router.get(
     "/{file_id}/content/{expiracao}/{assinatura}",
-    summary="Reproduz ou baixa um vídeo da pasta configurada",
+    summary="Reproduz ou baixa um vídeo em nuvem",
     description=(
-        "Faz o streaming direto do vídeo hospedado no Google Drive usando o link temporário assinado "
+        "Faz o streaming direto do vídeo hospedado em nuvem usando o link temporário assinado "
         "devolvido na listagem, permitindo avançar e voltar a barra de tempo do player (cabeçalho `Range`).\n\n"
-        "**Onde aparece no site:** aba **Vídeos do Drive** (reprodutor de cada vídeo)."
+        "**Onde aparece no site:** aba **Vídeos em Nuvem** (reprodutor de cada vídeo)."
     ),
     dependencies=[Depends(sem_query_params)],
 )
