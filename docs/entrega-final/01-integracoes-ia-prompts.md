@@ -1,71 +1,117 @@
-# Integrações de IA, Contratos e Regras de Inferência (Backend & IA)
+# Integrações de IA e funcionamento técnico
 
-Este documento descreve como o backend do **Evento.ai** (`api-venue`) integra-se ao serviço de Inteligência Artificial / Visão Computacional (`venue-inteligence-ia`), os contratos de entrada e saída utilizados nas rotas principais e os critérios de inferência, previsão de filas e contingência.
+Este documento descreve como o Backend `api-venue` participa do fluxo de análise do Venue Intelligence e como se comunica com o Frontend, o serviço separado de IA, o PostgreSQL/Supabase e a integração com Google Drive.
 
----
+## 1. Visão geral da arquitetura
 
-## 1. Arquitetura e Comunicação entre Serviços
+O projeto está dividido em três repositórios:
 
-O ecossistema do **Evento.ai** opera em uma arquitetura desacoplada de três camadas, garantindo escalabilidade e isolamento de falhas:
+- **Frontend (`venue-intelligence-ui`)**: dashboard React/TypeScript. Na janela de análise, carrega o modelo YOLOv8n no formato ONNX pelo ONNX Runtime Web, processa o vídeo selecionado no navegador e envia coordenadas/leituras ao Backend.
+- **Backend (`api-venue`)**: API FastAPI que valida as requisições, organiza os dados, consulta o repositório ativo, aciona o serviço de IA e publica eventos para as telas conectadas.
+- **Serviço de IA (`venue-inteligence-ia`)**: API FastAPI separada, sem acesso direto ao banco de dados do Backend. Recebe dados por HTTP, calcula inferências e predições ou tenta executar a varredura de um frame.
 
-1. **Frontend (`venue-intelligence-ui` - React/Vite):** Captura frames de vídeo, coordenadas simuladas ou parâmetros de telemetria e envia requisições HTTP `POST` (JSON) para o Backend. Consome os dados processados para renderizar mapas de calor, semáforos de lotação e alertas de gargalo em tempo real.
-2. **Backend (`api-venue` - FastAPI):** Atua como orquestrador central e camada de resiliência (`app/services/ai_client.py`). Valida os payloads de entrada, aplica regras de negócio (cálculo de densidade por $\text{m}^2$ e tempo de espera) e encaminha a requisição via REST para o serviço remoto de IA (`AI_ENGINE_URL`) utilizando autenticação por cabeçalho (`X-AI-Secret`) e limite de tempo (`AI_TIMEOUT_SEG`).
-3. **Serviço de Inteligência Artificial (`venue-inteligence-ia` - Python/YOLO):** Recebe o frame ou lote de coordenadas, executa a inferência óptica de detecção de objetos e devolve um payload JSON estruturado contendo a contagem de pessoas, bounding boxes, classificação por zona (fila vs. estande) e índice de confiança média.
+O Backend não recebe o arquivo MP4 na rota `frame-analysis`. Nesse caminho, ele recebe coordenadas normalizadas produzidas pelo Frontend. A rota `yolo-scan` é outro fluxo: recebe uma origem de vídeo e o índice do frame para que o serviço de IA tente localizar o arquivo no próprio ambiente.
 
-### Operação Local e Resiliência
-- **Execução sem serviço remoto configurado:** Quando `AI_ENGINE_URL` não está definida no ambiente, o sistema recorre às rotinas locais (`ai_engine.py`, `yolo_vision.py` e `predicoes.py`) para permitir testes e operação local imediata.
-- **Isolamento de falhas (`app/services/resilience.py`):** Falhas de indisponibilidade, *timeout* ou sensores `OFFLINE` são tratadas com respostas estruturadas (`502`, `503` e `504`) e *Graceful Degradation*, evitando a interrupção do fluxo operacional.
+## 2. Fluxos de análise de vídeo
 
----
+### 2.1 Análise executada no navegador
 
-## 2. Funcionamento e Parâmetros do Modelo de Visão Computacional (YOLO)
+1. O operador seleciona um arquivo local na janela **Analisar vídeo** do Frontend.
+2. O Frontend carrega `yolov8n.onnx` com ONNX Runtime Web.
+3. O runtime tenta usar WebGPU e pode recorrer a WASM, conforme suporte do navegador.
+4. As detecções da classe `0` (`person`) são associadas às regiões de fila e estande.
+5. O Frontend envia coordenadas e dados da leitura ao Backend por `POST /api/v1/telemetry/frame-analysis`.
+6. O Backend calcula os indicadores, grava a leitura no repositório ativo e publica eventos para os clientes conectados.
 
-O motor de visão computacional (`yolo_vision.py`) utiliza a arquitetura **YOLOv8** (*You Only Look Once*) para realizar a detecção de pessoas em tempo real a partir de frames extraídos de fluxos de vídeo.
+O conteúdo binário do vídeo não é enviado nessa chamada. A API recebe os dados extraídos pelo processamento no cliente.
 
-### Pipeline de Processamento Óptico
-1. **Pré-processamento do Frame:** A imagem recebida é decodificada e redimensionada mantendo a proporção para a resolução padrão de entrada do modelo, reduzindo o custo computacional sem perda significativa de precisão espacial.
-2. **Inferência e Filtragem de Classe:** A rede neural processa o frame em uma única passada (*single-stage detector*) e filtra exclusivamente detecções pertencentes à classe `0` (`person` no dataset COCO), descartando objetos inanimados, mobiliário ou estruturas de estande.
-3. **Mapeamento Espacial (Zoneamento):** As coordenadas centrais $(x, y)$ da base de cada *bounding box* detectada são cruzadas com os polígonos delimitadores configurados para o ambiente, separando o público entre **Zona de Fila** (áreas críticas de atendimento/PDV) e **Zona de Estande/Circulação**.
-4. **Modo de Simulação Óptica de Borda (`SIMULACAO_OPTICA_BORDA`):** Em ambientes sem GPU dedicada ou durante testes automatizados sem stream de vídeo ativo, o motor utiliza um gerador estocástico calibrado que reproduz a distribuição espacial e o nível de confiança típicos do YOLOv8.
+### 2.2 Varredura solicitada ao serviço de IA
 
-### Parâmetros de Inferência Utilizados
-| Parâmetro | Valor Configurado | Descrição Técnica e Impacto no Sistema |
-| :--- | :--- | :--- |
-| **Modelo Base (`weights`)** | `yolov8n.pt` (Nano) | Prioriza baixa latência (tempo de inferência $< 50\text{ms}$ por frame) para processamento contínuo em tempo real. |
-| **Limiar de Confiança (`conf`)** | `0.45` (45%) | Descarta detecções com baixa probabilidade, evitando falsos positivos causados por sombras, reflexos ou iluminação dinâmica de eventos. |
-| **Supressão Não-Máxima (`iou`)** | `0.50` (50%) | Define o limite de sobreposição (*Intersection over Union*) entre caixas delimitadoras para evitar contagem duplicada de uma mesma pessoa em aglomerações. |
-| **Resolução de Entrada (`imgsz`)** | `640` ($640 \times 640\text{px}$) | Equilibra a detecção de pessoas em planos médios/distantes com o consumo de memória RAM/VRAM. |
-| **Filtro de Classes (`classes`)** | `[0]` | Restringe a inferência apenas à detecção humana (`person`), otimizando o pós-processamento. |
+O endpoint `POST /api/v1/telemetry/yolo-scan` recebe campos como `video_origem`, `frame_indice`, `pdv_fila_id` e `pdv_estande_id`. O Backend encaminha a solicitação ao serviço remoto em `POST /ai/v1/yolo-scan`, com `X-AI-Secret` quando o segredo está configurado.
 
----
+O serviço tenta localizar o arquivo indicado no seu próprio sistema de arquivos. A rota não baixa automaticamente o vídeo do Google Drive e não recebe o arquivo enviado pelo navegador. Quando o vídeo não está acessível ou as dependências de visão não estão disponíveis, o código pode retornar `SIMULACAO_OPTICA_BORDA`.
 
-## 3. Endpoints e Contratos Principais
+Esse caminho deve ser diferenciado da análise ONNX executada no navegador.
 
-### Telemetria e Inferência de Lotação / Espera
-- **Rota:** `POST /api/v1/telemetry/frame-analysis` e `POST /api/v1/inferencia`
-- **Dados de entrada relevantes:** Identificador do ponto de venda/zona (`pdv_id`), estado do sensor (`sensor_status`), coordenadas anônimas `(x, y)` ou contagem de pessoas (`pax_count`), volume recente de transações (`transacoes_pos_ultimos_3m`) e sinalizadores de simulação de falha em testes (`simular_falha_ia`).
-- **Saída esperada:** Contagem de pessoas, tempo de espera estimado (em segundos e formatado), densidade por metro quadrado (`densidade_m2`), cor do semáforo (`status_cor`), nível de confiança (`confianca_ia`), lista de anomalias e indicador do modo de leitura (`TEMPO_REAL`, `FALLBACK_502`, `MEDIA_MOVEL_504` ou `CONTINGENCIA_503`).
+## 3. Serviço de IA e contratos
 
-### Varredura Espacial de Vídeo (`yolo-scan`)
-- **Rota:** `POST /api/v1/telemetry/yolo-scan`
-- **Dados de entrada relevantes:** Origem do vídeo (`video_origem`), índice do frame (`frame_indice`) e coordenadas ou contagens associadas às zonas de fila e estande.
-- **Saída esperada:** Identificação do motor de visão (`motor_visao`, incluindo `SIMULACAO_OPTICA_BORDA` quando operando em modo simulado/calibrado), resolução do frame, frame processado e quantitativos/coordenadas separados entre zona de fila e zona de estande.
+Quando `AI_ENGINE_URL` está configurada, o cliente HTTP do Backend (`app/services/ai_client.py`) utiliza os endpoints do serviço separado:
 
-### Predição de Gargalos e Filas
-- **Rotas:** `GET /api/v1/predicoes/gargalos`, `GET /api/v1/predicoes/filas` e `POST /api/v1/predicoes/acionar-fluxo`
-- **Saída esperada:** Projeções de tempo de espera para `5`, `10` e `15` minutos por zona, velocidade de variação, estimativa de minutos até o limite configurado, percentual de confiança, nível de alerta e registro de acionamento operacional.
+| Chamada feita pelo Backend | Finalidade |
+|---|---|
+| `POST /ai/v1/inferencia` | Calcular pessoas, tempo de espera, densidade, semáforo e anomalias. |
+| `POST /ai/v1/yolo-scan` | Solicitar análise de um frame identificado por vídeo e índice. |
+| `POST /ai/v1/predicoes/calcular` | Calcular projeções a partir das amostras históricas de espera. |
 
----
+O segredo entre serviços é enviado no cabeçalho `X-AI-Secret` quando `AI_ENGINE_SECRET` possui valor. O timeout configurável é `AI_ENGINE_TIMEOUT_SEG`, com padrão de 2,5 segundos no código.
 
-## 4. Regras de Inferência, Semáforo e Contingência
+Se `AI_ENGINE_URL` estiver vazia, o Backend utiliza rotinas locais. Para a inferência numérica, há lógica em `app/services/ai_engine.py`; para a varredura de vídeo, `app/services/yolo_vision.py` tenta abrir o arquivo localmente e executar YOLO se encontrar arquivo e dependências. Caso contrário, gera coordenadas de simulação óptica calibrada.
 
-- **Classificação de status (`status_cor`):** Com base no tempo de espera estimado e na densidade da zona, a saída classifica o estado operacional em faixas de alerta (como `VERDE` e níveis superiores de atenção/gargalo).
-- **Contingência por sensor offline (`502 FALLBACK_502`):** Utiliza a média histórica recente da zona (janela de 15 minutos) quando o sensor não está `ONLINE`.
-- **Contingência por timeout (`504 MEDIA_MOVEL_504`):** Aplica média móvel curta (janela de 3 minutos) quando a inferência excede o tempo limite configurado.
-- **Contingência por indisponibilidade do motor (`503 CONTINGENCIA_503`):** Aciona o *Circuit Breaker* (com `Retry-After: 30`) e estima a demanda a partir do ritmo de transações registradas.
+## 4. YOLOv8n, regiões e rastreamento
 
----
+O fluxo visual considera a classe `0` do COCO (`person`). A classificação entre fila e estande utiliza regiões predefinidas na resolução de referência `640 × 360`:
 
-## 5. Integração de Vídeos para Testes
+- **Balcão/estande:** polígono com vértices `(30,80)`, `(320,80)`, `(320,340)` e `(30,340)`.
+- **Fila:** polígono com vértices `(330,150)`, `(620,150)`, `(620,350)` e `(330,350)`.
 
-- Os vídeos utilizados nos testes são armazenados externamente no **Google Drive** e acessados pela aplicação por meio de configuração de ambiente (como `GOOGLE_DRIVE_APPS_SCRIPT_URL`), mantendo o repositório leve e facilitando o acesso compartilhado entre os integrantes do grupo.
+No serviço Python analisado, o ponto usado para classificar a pessoa é a base central da caixa: `((x1 + x2) / 2, y2)`. O código consulta o ponto em cada polígono e converte a posição para coordenadas normalizadas entre `0` e `1000`.
+
+O serviço remoto usa `YOLO.track(..., classes=[0], persist=True)` quando encontra o vídeo e as dependências. O repositório do Backend, no arquivo `app/services/yolo_vision.py`, contém implementação local de contingência semelhante.
+
+### Parâmetros informados pela equipe
+
+A equipe informou os seguintes valores para os fluxos de visão:
+
+| Parâmetro | Frontend (ONNX no navegador) | Serviço Python/servidor, conforme registro da equipe |
+|---|---:|---:|
+| Confiança | `0,35` | `0,45` informado |
+| IoU/NMS | `0,45` | `0,50` informado |
+| Classe | `0` (`person`) | `0` (`person`) |
+
+**Nota de conferência:** na versão do serviço Python enviada para análise, a chamada `model.track` não passa explicitamente os argumentos `conf` e `iou`; usa os padrões da biblioteca. Portanto, os valores de `0,45` e `0,50` devem ser confirmados no ambiente efetivamente publicado antes de serem apresentados como parâmetros aplicados nessa versão. O serviço também redimensiona o frame para `640 × 360`; não foi encontrado letterbox `640 × 640` nesse código fornecido.
+
+O Frontend possui rastreamento próprio entre frames. No serviço Python, o código utiliza o modo `track` do Ultralytics com persistência, sem uma classe `SimplePersonTracker` no arquivo `vision.py` analisado.
+
+## 5. Predição de filas
+
+A rota `GET /api/v1/predicoes/filas` reúne as amostras de espera das zonas nos últimos 30 minutos e envia os dados ao endpoint `POST /ai/v1/predicoes/calcular`, com limite de espera configurado em 8 minutos.
+
+O serviço de IA calcula projeções para 5, 10 e 15 minutos, acompanhadas de indicadores de confiança e nível de alerta. Se a URL do serviço remoto não estiver configurada, o Backend possui cálculo local de fallback.
+
+A rota `GET /api/v1/predicoes/gargalos` consulta o alerta disponível no repositório, enquanto `POST /api/v1/predicoes/acionar-fluxo` registra a ação operacional selecionada.
+
+## 6. Persistência e atualizações em tempo real
+
+A configuração de `DATABASE_URL` seleciona o `PostgresDB`, que utiliza PostgreSQL/Supabase e pool de conexões. Sem essa variável, o sistema usa `MemoryDB`, adequado para execução local e testes, mas sem persistência após reinicialização.
+
+As atualizações do Backend são publicadas pelo barramento em memória (`event_bus`) e podem ser consumidas por:
+
+- `GET /api/v1/telemetry/stream` (SSE);
+- `WS /api/v1/live/stream` (WebSocket).
+
+## 7. Integração com Google Drive
+
+Os vídeos de demonstração são armazenados fora do repositório. A integração preferencial utiliza `GOOGLE_DRIVE_APPS_SCRIPT_URL`; existe também uma alternativa com `GOOGLE_DRIVE_API_KEY` e `GOOGLE_DRIVE_FOLDER_ID`.
+
+A rota `GET /api/v1/videos` retorna a lista de arquivos de vídeo e um endereço temporário de conteúdo. O endpoint `GET /api/v1/videos/{file_id}/content/{expiracao}/{assinatura}` transmite o arquivo e encaminha o cabeçalho HTTP `Range`, permitindo a navegação no player. O link é assinado com HMAC-SHA256 e tem validade de uma hora.
+
+A tela de vídeos em nuvem lista e reproduz os arquivos. Na versão do Frontend analisada, essa listagem é separada da janela que analisa um arquivo de vídeo local; não há seleção automática do item do Drive para o processamento ONNX.
+
+## 8. Resiliência e modos de operação
+
+Na rota `POST /api/v1/telemetry/frame-analysis`, o Backend trata os seguintes modos:
+
+- `TEMPO_REAL` (`201`): inferência concluída dentro do fluxo normal;
+- `FALLBACK_502` (`502`): sensor/câmera offline, com uso do histórico recente da zona quando disponível;
+- `MEDIA_MOVEL_504` (`504`): timeout do serviço de IA, com média móvel das leituras dos últimos três minutos;
+- `CONTINGENCIA_503` (`503`): serviço de IA indisponível, com estimativa baseada no ritmo de transações/catraca.
+
+Esses modos mantêm a resposta operacional, mas os resultados de contingência são estimativas, não medições diretas de uma câmera.
+
+## 9. Pontos que ainda exigem validação
+
+- Testar o pipeline com gravações de câmeras físicas em ambiente de evento.
+- Calibrar os polígonos de fila e estande para o ângulo real de cada câmera.
+- Confirmar os parâmetros `conf` e `iou` configurados no serviço remoto em produção.
+- Confirmar a instalação de OpenCV, NumPy e Ultralytics no ambiente do microserviço, pois essas bibliotecas não aparecem no `requirements.txt` da versão enviada.
+- Distinguir claramente os resultados da inferência YOLO real dos resultados produzidos por `SIMULACAO_OPTICA_BORDA`.
