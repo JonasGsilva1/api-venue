@@ -1252,30 +1252,42 @@ class PostgresDB:
 
     def calcular_sintese(self) -> Dict[str, object]:
         instas = self.listar_instagramavel()
-        cameras = self.listar_cameras()
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                SELECT c.status,
+                       c.setor,
+                       l.pax_count,
+                       l.tempo_espera_seg
+                FROM public.cameras_hardware c
+                LEFT JOIN public.zonas_pdv z
+                  ON z.id = COALESCE(c.pdv_id_vinculado, c.zona_dedicada_id)
+                LEFT JOIN public.leituras_telemetria l
+                  ON l.id = COALESCE(z.ultima_leitura_id, c.leitura_dedicada_id)
+                ORDER BY c.id ASC
+                """
+            )
+            cam_rows = cur.fetchall()
 
         capturas_instas = sum(i.capturasTotais for i in instas)
         alcance_redes = sum(i.alcanceEstimadoRedes for i in instas)
         acessos_cameras = 2320
         total_atendimentos = acessos_cameras + capturas_instas
 
-        esperas_cameras: List[float] = []
-        for cam in cameras:
-            ultima = (
-                self.ultima_leitura(cam.pdv_id_vinculado)
-                if cam.pdv_id_vinculado is not None
-                else cam.leitura_dedicada
-            )
-            if ultima is not None:
-                esperas_cameras.append(ultima.tempo_espera_seg / 60.0)
+        esperas_cameras: List[float] = [
+            int(r["tempo_espera_seg"]) / 60.0
+            for r in cam_rows
+            if r.get("tempo_espera_seg") is not None
+        ]
 
         todas_esperas = esperas_cameras + [i.tempoEsperaMin for i in instas]
         tempo_espera_global = (sum(todas_esperas) / len(todas_esperas)) if todas_esperas else 0.0
         vazao = round(total_atendimentos / 300.0, 1)
 
         cameras_status: Dict[str, int] = {"operacional": 0, "atencao": 0, "critico": 0}
-        for c in cameras:
-            cameras_status[c.status] = cameras_status.get(c.status, 0) + 1
+        for r in cam_rows:
+            st = str(r["status"])
+            cameras_status[st] = cameras_status.get(st, 0) + 1
 
         instas_status: Dict[str, int] = {"ativo": 0, "alta_procura": 0, "limpeza": 0, "pausado": 0}
         for i in instas:
@@ -1284,14 +1296,10 @@ class PostgresDB:
         setor_map: Dict[str, int] = {}
         for i in instas:
             setor_map[i.setor] = setor_map.get(i.setor, 0) + i.capturasTotais
-        for c in cameras:
-            ultima = (
-                self.ultima_leitura(c.pdv_id_vinculado)
-                if c.pdv_id_vinculado is not None
-                else c.leitura_dedicada
-            )
-            pax_cam = (ultima.pax_count * 12) if ultima else 120
-            setor_map[c.setor] = setor_map.get(c.setor, 0) + pax_cam
+        for r in cam_rows:
+            pax_cam = (int(r["pax_count"]) * 12) if r.get("pax_count") is not None else 120
+            setor = str(r["setor"])
+            setor_map[setor] = setor_map.get(setor, 0) + pax_cam
 
         soma_volumes = sum(setor_map.values()) or 1
         fluxo_por_setor = [
@@ -1342,7 +1350,7 @@ class PostgresDB:
             "tempoDecorridoHoras": 4.8,
             "publicoTotalEstimadoVenue": 18500,
             "totalAtendimentosGerais": total_atendimentos,
-            "camerasMonitoradasAtivas": len(cameras),
+            "camerasMonitoradasAtivas": len(cam_rows),
             "totalCapturasInstagramavel": capturas_instas,
             "alcanceTotalRedes": alcance_redes,
             "vazaoMediaAtendimentosPorMin": vazao,
@@ -1356,25 +1364,57 @@ class PostgresDB:
         }
 
     # ── Câmeras de Hardware ──────────────────────────────────────────────────
+    @staticmethod
+    def _sql_camera_join(filtro: str = "") -> str:
+        return f"""
+            SELECT c.*,
+                   zd.id AS zd_id,
+                   zd.codigo_zona AS zd_codigo_zona,
+                   zd.nome AS zd_nome,
+                   zd.tipo AS zd_tipo,
+                   zd.area_m2 AS zd_area_m2,
+                   zd.capacidade AS zd_capacidade,
+                   zd.tempo_servico_seg AS zd_tempo_servico_seg,
+                   zd.postos_atendimento AS zd_postos_atendimento,
+                   zd.indicadores AS zd_indicadores,
+                   ld.id AS ld_id,
+                   ld.pdv_id AS ld_pdv_id,
+                   ld."timestamp" AS ld_timestamp,
+                   ld.pax_count AS ld_pax_count,
+                   ld.tempo_espera_seg AS ld_tempo_espera_seg,
+                   ld.densidade_m2 AS ld_densidade_m2,
+                   ld.status_cor AS ld_status_cor,
+                   ld.confianca_ia AS ld_confianca_ia,
+                   ld.anomalias AS ld_anomalias,
+                   ld.modo_leitura AS ld_modo_leitura,
+                   ld.sensor_status AS ld_sensor_status,
+                   ld.transacoes_pos_ultimos_3m AS ld_transacoes_pos_ultimos_3m
+            FROM public.cameras_hardware c
+            LEFT JOIN public.zonas_pdv zd ON zd.id = c.zona_dedicada_id
+            LEFT JOIN public.leituras_telemetria ld
+              ON ld.id = COALESCE(zd.ultima_leitura_id, c.leitura_dedicada_id)
+            {filtro}
+            ORDER BY c.id ASC
+        """
+
+    @staticmethod
+    def _hidratar_camera(row: Dict[str, Any]) -> CameraHardwareRecord:
+        zd: Optional[ZonaRecord] = None
+        ld: Optional[LeituraRecord] = None
+        if row.get("zd_id") is not None:
+            zd = _row_para_zona({k[3:]: v for k, v in row.items() if k.startswith("zd_")})
+        if row.get("ld_id") is not None:
+            ld = _row_para_leitura({k[3:]: v for k, v in row.items() if k.startswith("ld_")})
+        return _row_para_camera(row, zona_dedicada=zd, leitura_dedicada=ld)
+
     def listar_cameras(self) -> List[CameraHardwareRecord]:
         with self._cursor() as cur:
-            cur.execute("SELECT * FROM public.cameras_hardware ORDER BY id ASC")
-            rows = cur.fetchall()
-
-        cameras: List[CameraHardwareRecord] = []
-        for row in rows:
-            zd = self.obter_zona(row["zona_dedicada_id"]) if row.get("zona_dedicada_id") else None
-            ld = self.ultima_leitura(zd.id) if zd is not None else None
-            cameras.append(_row_para_camera(row, zona_dedicada=zd, leitura_dedicada=ld))
-        return cameras
+            cur.execute(self._sql_camera_join())
+            return [self._hidratar_camera(row) for row in cur.fetchall()]
 
     def obter_camera(self, camera_id: str) -> Optional[CameraHardwareRecord]:
         resolved_id = _CAMERA_ALIASES.get(camera_id, camera_id)
         with self._cursor() as cur:
-            cur.execute("SELECT * FROM public.cameras_hardware WHERE id = %s", (resolved_id,))
+            cur.execute(self._sql_camera_join("WHERE c.id = %s"), (resolved_id,))
             row = cur.fetchone()
-        if not row:
-            return None
-        zd = self.obter_zona(row["zona_dedicada_id"]) if row.get("zona_dedicada_id") else None
-        ld = self.ultima_leitura(zd.id) if zd is not None else None
-        return _row_para_camera(row, zona_dedicada=zd, leitura_dedicada=ld)
+        return self._hidratar_camera(row) if row else None
