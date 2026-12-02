@@ -621,6 +621,25 @@ class MemoryDB:
                     return cam.leitura_dedicada
             return None
 
+    def ultimas_leituras_mapa(self) -> Dict[int, LeituraRecord]:
+        with self._lock:
+            mapa: Dict[int, LeituraRecord] = {}
+            for zid, historico in self._leituras.items():
+                if historico:
+                    mapa[zid] = historico[-1]
+            for cam in self._cameras.values():
+                if cam.zona_dedicada is not None and cam.leitura_dedicada is not None:
+                    mapa.setdefault(cam.zona_dedicada.id, cam.leitura_dedicada)
+            return mapa
+
+    def mapa_nomes_zonas(self) -> Dict[int, str]:
+        with self._lock:
+            nomes: Dict[int, str] = {z.id: z.nome for z in self._zonas.values()}
+            for cam in self._cameras.values():
+                if cam.zona_dedicada is not None:
+                    nomes.setdefault(cam.zona_dedicada.id, cam.zona_dedicada.nome)
+            return nomes
+
     def historico(self, pdv_id: int, janela: timedelta) -> List[LeituraRecord]:
         """Leituras do PDV dentro da janela, desconsiderando estimativas de contingência (evita retroalimentação)."""
         with self._lock:

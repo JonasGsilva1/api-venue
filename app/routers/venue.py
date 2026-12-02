@@ -10,6 +10,7 @@ from app.config import settings
 from app.contracts import (
     AcumuladoEventoContract,
     AnalyticsDropoffResponseContract,
+    CameraMetricaContract,
     CamerasResponseContract,
     CameraTelemetryItemContract,
     CriarAtracaoRequestContract,
@@ -50,7 +51,8 @@ RAZAO_CRITICA_DROPOFF = 25 / 30
     dependencies=[Depends(sem_query_params)],
 )
 async def status_pdvs(usuario: UsuarioAutenticado = Depends(exigir_leitura)) -> PdvStatusResponseContract:
-    zonas = [zona_para_contrato(z, memory_db.ultima_leitura(z.id)) for z in memory_db.listar_zonas()]
+    ultimas_mapa = memory_db.ultimas_leituras_mapa()
+    zonas = [zona_para_contrato(z, ultimas_mapa.get(z.id)) for z in memory_db.listar_zonas()]
     return PdvStatusResponseContract(
         total_zonas=len(zonas),
         status_operacional_evento=memory_db.status_operacional,  # type: ignore[arg-type]
@@ -97,7 +99,8 @@ async def readiness_heatmap(usuario: UsuarioAutenticado = Depends(exigir_leitura
     dependencies=[Depends(sem_query_params)],
 )
 async def dropoff_summary(usuario: UsuarioAutenticado = Depends(exigir_leitura)) -> AnalyticsDropoffResponseContract:
-    ultimas = [(z, memory_db.ultima_leitura(z.id)) for z in memory_db.listar_zonas()]
+    ultimas_mapa = memory_db.ultimas_leituras_mapa()
+    ultimas = [(z, ultimas_mapa.get(z.id)) for z in memory_db.listar_zonas()]
     filas = [l.tempo_espera_seg for z, l in ultimas if l is not None and z.tipo in ("CATRACA", "BAR")]
     queue_min = (sum(filas) / len(filas) / 60) if filas else 0.0
 
@@ -282,7 +285,33 @@ async def simular_pico(usuario: UsuarioAutenticado = Depends(exigir_operacao)):
     dependencies=[Depends(sem_query_params)],
 )
 async def listar_cameras(usuario: UsuarioAutenticado = Depends(exigir_leitura)) -> CamerasResponseContract:
-    itens = [camera_para_contrato(c, memory_db) for c in memory_db.listar_cameras()]
+    zonas_mapa = {z.id: z for z in memory_db.listar_zonas()}
+    ultimas_mapa = memory_db.ultimas_leituras_mapa()
+    itens: List[CameraTelemetryItemContract] = []
+    for c in memory_db.listar_cameras():
+        zona_vinc = zonas_mapa.get(c.pdv_id_vinculado) if c.pdv_id_vinculado is not None else None
+        if zona_vinc is not None and c.pdv_id_vinculado is not None:
+            itens.append(
+                CameraTelemetryItemContract(
+                    id=c.id,
+                    codigo=c.codigo,
+                    nome=c.nome,
+                    tipo=c.tipo,  # type: ignore[arg-type]
+                    setor=c.setor,
+                    posicao=list(c.posicao),
+                    alvo=list(c.alvo),
+                    status=c.status,  # type: ignore[arg-type]
+                    fps=c.fps,
+                    metricas=CameraMetricaContract(
+                        rotulo=c.rotulo_metrica,
+                        valor=c.valor_metrica,
+                        detalhe=c.detalhe_metrica,
+                    ),
+                    zona=zona_para_contrato(zona_vinc, ultimas_mapa.get(c.pdv_id_vinculado)),
+                )
+            )
+        else:
+            itens.append(camera_para_contrato(c, memory_db))
     online = sum(
         1 for c in itens if c.zona.ultima_leitura is None or c.zona.ultima_leitura.sensor_status == "ONLINE"
     )

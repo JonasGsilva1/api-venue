@@ -580,6 +580,24 @@ class PostgresDB:
             row = cur.fetchone()
             return _row_para_leitura(row) if row else None
 
+    def ultimas_leituras_mapa(self) -> Dict[int, LeituraRecord]:
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                SELECT l.id, l.pdv_id, l."timestamp", l.pax_count, l.tempo_espera_seg,
+                       l.densidade_m2, l.status_cor, l.confianca_ia, l.anomalias,
+                       l.modo_leitura, l.sensor_status, l.transacoes_pos_ultimos_3m
+                FROM public.zonas_pdv z
+                JOIN public.leituras_telemetria l ON l.id = z.ultima_leitura_id
+                """
+            )
+            return {int(row["pdv_id"]): _row_para_leitura(row) for row in cur.fetchall()}
+
+    def mapa_nomes_zonas(self) -> Dict[int, str]:
+        with self._cursor() as cur:
+            cur.execute("SELECT id, nome FROM public.zonas_pdv")
+            return {int(row["id"]): str(row["nome"]) for row in cur.fetchall()}
+
     def historico(self, pdv_id: int, janela: timedelta) -> List[LeituraRecord]:
         limite = agora_utc() - janela
         with self._cursor() as cur:

@@ -27,10 +27,25 @@ router = APIRouter(
     dependencies=[Depends(sem_query_params)],
 )
 async def listar_dispatches(usuario: UsuarioAutenticado = Depends(exigir_leitura)) -> DispatchListResponseContract:
-    ordens = [dispatch_para_contrato(d, memory_db) for d in memory_db.listar_dispatches()]
+    dispatches = memory_db.listar_dispatches()
+    status_op = memory_db.status_operacional
+    nomes_zonas = memory_db.mapa_nomes_zonas()
+    ordens = [
+        DispatchResponseContract(
+            id=d.id,
+            pdv_id=d.pdv_id,
+            nome_zona=nomes_zonas.get(d.pdv_id, f"Zona {d.pdv_id}"),
+            nivel_critico=d.nivel_critico,  # type: ignore[arg-type]
+            sugestao_acao=d.sugestao_acao,
+            status=d.status,  # type: ignore[arg-type]
+            criado_em=d.criado_em,
+            status_operacional_evento=status_op,  # type: ignore[arg-type]
+        )
+        for d in dispatches
+    ]
     return DispatchListResponseContract(
         total_ordens=len(ordens),
-        status_operacional_evento=memory_db.status_operacional,  # type: ignore[arg-type]
+        status_operacional_evento=status_op,  # type: ignore[arg-type]
         ordens=ordens,
     )
 
