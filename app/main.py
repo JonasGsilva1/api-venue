@@ -47,7 +47,7 @@ As rotas de telemetria, visão computacional (YOLO) e predição de filas delega
 | **Predições de Gargalos (IA)** | Aba **Predições de Gargalos (IA)** (consulta alertas e delega projeções 5/10/15 min ao microserviço de IA) |
 | **Instagramáveis** | Aba **Instagramáveis** e botão **+ Atração** no topo |
 | **Síntese Acumulada** | Aba **Síntese Acumulada** e botão **Simular Pico** |
-| **Vídeos em Nuvem** | Aba **Vídeos em Nuvem** no topo do site |
+| **Vídeos em Nuvem** | Lista e streaming dos vídeos na nuvem carregados ao abrir uma câmera para análise YOLOv8 |
 | **Tempo Real** | Canal de atualizações ao vivo conectado ao cabeçalho do site |
 | **Sistema** | Indicador **Conexão com a API**, `/health` e `/health/db` (status do Supabase) |
 
@@ -68,7 +68,7 @@ TAGS = [
     {"name": "Predições de Gargalos (IA)", "description": "Aba Predições de Gargalos (IA): delega cálculos de projeção (5/10/15 min) e inferência de espera ao microserviço separado de IA."},
     {"name": "Instagramáveis", "description": "Aba Instagramáveis e botão + Atração: fotos, luzes, pausa e cadastro de atrações."},
     {"name": "Síntese Acumulada", "description": "Aba Síntese Acumulada: resumo do evento, simular pico, mapa de calor e taxa de abandono."},
-    {"name": "Vídeos em Nuvem", "description": "Aba Vídeos em Nuvem: lista e reproduz os vídeos armazenados na pasta configurada em nuvem."},
+    {"name": "Vídeos em Nuvem", "description": "Consulta e faz streaming dos vídeos armazenados em nuvem para análise automática nas câmeras via YOLOv8 e mecanismo de filas."},
     {"name": "Tempo Real", "description": "Canal ao vivo (WebSocket/SSE) conectado ao cabeçalho do site para atualizar leituras e alertas automaticamente."},
     {"name": "Sistema", "description": "Conexão com a API (/health), saúde do banco PostgreSQL/Supabase (/health/db) e checagem do servidor no Render."},
 ]

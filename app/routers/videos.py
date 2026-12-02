@@ -57,7 +57,7 @@ class VideosDriveResponseContract(BaseModel):
         "Lista todos os arquivos de vídeo da pasta configurada em nuvem no servidor "
         "(`GOOGLE_DRIVE_APPS_SCRIPT_URL`, ou `GOOGLE_DRIVE_API_KEY` + `GOOGLE_DRIVE_FOLDER_ID`). "
         "A pasta precisa estar compartilhada para leitura de qualquer pessoa com o link.\n\n"
-        "**Onde aparece no site:** aba **Vídeos em Nuvem** (botão **Atualizar lista**)."
+        "**Onde aparece no site:** ao clicar em qualquer câmera (aba **Mapa & Arena** → **Analisar vídeo**), carregando os vídeos em nuvem para análise automática pelo YOLOv8 e mecanismo de filas."
     ),
     dependencies=[Depends(sem_query_params)],
 )
@@ -91,7 +91,7 @@ async def listar_videos(usuario: UsuarioAutenticado = Depends(exigir_leitura)) -
     description=(
         "Faz o streaming direto do vídeo hospedado em nuvem usando o link temporário assinado "
         "devolvido na listagem, permitindo avançar e voltar a barra de tempo do player (cabeçalho `Range`).\n\n"
-        "**Onde aparece no site:** aba **Vídeos em Nuvem** (reprodutor de cada vídeo)."
+        "**Onde aparece no site:** ao clicar em qualquer câmera (aba **Mapa & Arena** → **Analisar vídeo**), reproduzindo o vídeo em nuvem selecionado para contagem pelo YOLOv8 e cálculo de espera."
     ),
     dependencies=[Depends(sem_query_params)],
 )
